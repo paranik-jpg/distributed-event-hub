@@ -1,0 +1,4 @@
+/* Muah: Tailwind CSS entry directives */
+@tailwind base;
+@tailwind components;
+@tailwind utilities;

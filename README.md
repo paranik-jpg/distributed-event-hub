@@ -103,6 +103,8 @@ Binds OS interrupt signals (`SIGINT`, `SIGTERM`) to trigger an ordered 4-step sh
 ## Tech Stack
 
 * **Language:** Go
+* **Frontend:** React, TypeScript, Vite, Tailwind CSS, TanStack Query, React Router (`web/`)
+* **Reverse Proxy:** Nginx (`web/nginx.conf`)
 * **Database:** PostgreSQL 16 
 * **Driver / Connection Pool:** `github.com/jackc/pgx/v5` (`pgxpool`)
 * **Streaming & Cache:** Redis 7 (Partitioned Streams, Consumer Groups, PEL, Lua Rate Limiter)
@@ -126,7 +128,34 @@ This starts:
 * `redis`: Redis 7 alpine on host port `6379`.
 * `app_1`: Hub Node 1 on host port `8081` (internal `8080`).
 * `app_2`: Hub Node 2 on host port `8082` (internal `8080`).
+* `web`: Nginx-served React/TypeScript operational console on host port `3000` (proxies `/healthz`, `/api/`, `/metrics`, and `/ws` to `app_1:8080`).
 * `prometheus`: Prometheus server on host port `9090` scraping both app nodes every 5 seconds.
+
+### 3. Local Frontend Development (Optional)
+
+```bash
+cd web
+npm install
+npm run dev
+```
+
+Open `http://localhost:5173` (Vite proxies `/api`, `/healthz`, `/metrics`, and `/ws` to `http://localhost:8081`).
+
+---
+
+## Environment Variables
+
+| Variable | Default | Description |
+| :--- | :--- | :--- |
+| `PORT` | `8080` | HTTP server listen port |
+| `REDIS_ADDR` | `redis:6379` | Redis address |
+| `DATABASE_URL` | `postgres://postgres:password@localhost:5432/event_hub?sslmode=disable` | PostgreSQL connection string |
+| `INSTANCE_ID` | `hub-node-default` | Consumer name & `/healthz` service identifier |
+| `ALLOWED_ORIGIN` | `http://localhost:5173,http://localhost:3000,http://localhost:8081,http://localhost:8082` | Comma-separated CORS & WebSocket origin allowlist |
+| `JWT_SECRET` | dev fallback (logs warning) | HS256 JWT signing secret |
+| `AUTH_USER` | `operator` | Login username |
+| `AUTH_PASSWORD_BCRYPT` | — | Pre-hashed bcrypt password for `AUTH_USER` |
+| `AUTH_PASSWORD` | `operator` (logs warning) | Plaintext password hashed at startup if `AUTH_PASSWORD_BCRYPT` is unset |
 
 ### 2. Verify Container Health
 
@@ -199,6 +228,21 @@ curl -s http://localhost:8081/metrics
 
 Returns cached metric responses with TTL + random jitter, tracking cache hits/misses via headers (`X-Cache: HIT` / `X-Cache: MISS`).
 
+### 5. Health Check
+`GET /healthz` *(public)*
+
+Returns `200 OK` with `{ "status": "ok", "service": "<INSTANCE_ID>", "timestamp": "<RFC3339>" }`, or `503 Service Unavailable` with `"status": "degraded"` if PostgreSQL or Redis ping fails.
+
+### 6. Authentication (JWT + bcrypt)
+* `POST /api/v1/auth/login` — Verifies credentials, sets an `HttpOnly` cookie (`deh_token`), and returns `{ token, expires_at, username }`.
+* `POST /api/v1/auth/logout` — Clears `deh_token` and returns `204 No Content`.
+* Protected routes (`/api/v1/accounts`, `/api/v1/accounts/{id}/entries`, `/api/v1/transfers`, `/api/v1/streams/dlq`, `/ws`) accept either `Authorization: Bearer <token>` or the `deh_token` cookie.
+
+### 7. Accounts, Ledger Entries & DLQ Inspection
+* `GET /api/v1/accounts` *(auth required)* — Returns accounts (`id`, `currency`, `balance`, `created_at`).
+* `GET /api/v1/accounts/{id}/entries` *(auth required)* — Returns newest-first ledger entries (`id`, `account_id`, `transfer_id`, `txn`, `created_at`), or `404` if the account does not exist.
+* `GET /api/v1/streams/dlq` *(auth required)* — Scans Redis `events:dlq:*` streams and returns recent dead-letter entries.
+
 ---
 
 ## Running the Automated Test Suite
@@ -221,6 +265,8 @@ go test -v ./internal/socket/...
 .
 ├── cmd/
 │   └── hub/
+│       ├── auth.go                 # JWT (HS256) + bcrypt auth & requireAuth middleware
+│       ├── cors.go                 # Explicit origin allowlist CORS middleware
 │       └── main.go                 # Application bootstrap, routing & graceful teardown
 ├── db/
 │   └── migrations/                 # PostgreSQL schema migrations (accounts, transfers, outbox)
@@ -250,6 +296,15 @@ go test -v ./internal/socket/...
 │       └── metrics.go              # Prometheus Gauge, Histogram, Counter definitions & LagExporter
 ├── prometheus/
 │   └── prometheus.yml              # Prometheus 5s scrape configuration
+├── web/                            # React + TypeScript + Vite + Tailwind operational console
+│   ├── src/
+│   │   ├── api/                    # Typed fetch client, auth, health, ledger & telemetry APIs
+│   │   ├── components/             # AppShell, TransferForm, AccountsTable, LedgerDrawer, LiveFeedPanel, StreamDlqPanel, MetricSparklineCard
+│   │   ├── context/                # AuthContext session management
+│   │   ├── hooks/                  # useEventSocket (backoff reconnect + query invalidation)
+│   │   └── pages/                  # Overview, Ledger, Live Feed, Streams & DLQ, Login
+│   ├── Dockerfile                  # Multi-stage node:22-alpine -> nginx:alpine build
+│   └── nginx.conf                  # SPA fallback & reverse proxy (/healthz, /api/, /metrics, /ws)
 ├── docker-compose.yml              # Multi-node local cluster specification
 ├── Dockerfile                      # Production container image definition
 ├── go.mod

@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"log"
 	"net/http"
+	"os"
+	"strings"
 	"time"
 
 	"github.com/gorilla/websocket"
@@ -31,10 +33,18 @@ var (
 var upgrader = websocket.Upgrader{
 	ReadBufferSize:  1024,
 	WriteBufferSize: 1024,
+	// Muah: Allow empty origin, localhost:8081, localhost:8082, and any origin in ALLOWED_ORIGIN.
 	CheckOrigin: func(r *http.Request) bool {
 		origin := r.Header.Get("Origin")
 		if origin == "" || origin == "http://localhost:8081" || origin == "http://localhost:8082" {
 			return true
+		}
+		if raw := os.Getenv("ALLOWED_ORIGIN"); raw != "" {
+			for _, part := range strings.Split(raw, ",") {
+				if origin == strings.TrimSpace(part) {
+					return true
+				}
+			}
 		}
 		return false
 	},

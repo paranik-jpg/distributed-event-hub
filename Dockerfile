@@ -4,7 +4,7 @@ WORKDIR /app
 COPY go.mod ./
 RUN go mod download
 COPY . .
-RUN CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -o /hub ./cmd/hub/main.go
+RUN CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -o /hub ./cmd/hub
 
 FROM --platform=linux/amd64 alpine:latest
 COPY --from=builder /hub /hub
